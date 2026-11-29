@@ -1,89 +1,28 @@
-name: Publish to Comfy Registry and GitHub Release
-
-# Changing pyproject.toml on main publishes a new Registry version.
-# A successful publish also creates a ZIP with the install folder name fixed.
+name: Publish to Comfy registry
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+      - master
     paths:
       - "pyproject.toml"
 
 permissions:
   issues: write
-  contents: write
 
 jobs:
   publish-node:
-    name: Publish Custom Node to Registry
+    name: Publish Custom Node to registry
     runs-on: ubuntu-latest
     if: ${{ github.repository_owner == 'Yamoon-jjang' }}
     steps:
       - name: Check out code
         uses: actions/checkout@v4
-      - name: Keep Korean file names in the package
-        run: git config --global core.quotePath false
+        with:
+          submodules: true
       - name: Publish Custom Node
         uses: Comfy-Org/publish-node-action@v1
         with:
+          ## Add your own personal access token to your Github Repository secrets and reference it here.
           personal_access_token: ${{ secrets.REGISTRY_ACCESS_TOKEN }}
-
-  github-release:
-    name: Package and publish GitHub release
-    needs: publish-node
-    runs-on: ubuntu-latest
-    if: ${{ github.ref == 'refs/heads/main' }}
-    steps:
-      - name: Check out code
-        uses: actions/checkout@v4
-      - name: Build ZIP with stable ComfyUI install directory
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          from zipfile import ZipFile, ZIP_DEFLATED
-          import re, subprocess
-          package = Path("pyproject.toml").read_text(encoding="utf-8")
-          match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', package)
-          if not match:
-              raise SystemExit("Missing project version")
-          version = match.group(1)
-          archive = Path(f"comfyui-Ultra-Tools-v{version}.zip")
-          paths = [p.decode("utf-8") for p in subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0") if p]
-          omitted = {".gitignore"}
-          with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=6) as z:
-              for path in paths:
-                  if path in omitted or path.startswith(".github/"):
-                      continue
-                  z.write(path, f"comfyui-Ultra-Tools/{path}")
-          with ZipFile(archive) as z:
-              if z.testzip():
-                  raise SystemExit("ZIP CRC test failed")
-              members = z.namelist()
-              if any(not x.startswith("comfyui-Ultra-Tools/") for x in members):
-                  raise SystemExit("Unexpected archive root directory")
-              if any("ultra_image_pid" in x.lower() for x in members):
-                  raise SystemExit("Old Image + PiD files remain in archive")
-              if "comfyui-Ultra-Tools/__init__.py" not in members:
-                  raise SystemExit("Missing package initializer")
-          Path("release_archive.txt").write_text(str(archive), encoding="utf-8")
-          Path("release_tag.txt").write_text(f"v{version}", encoding="utf-8")
-          print(f"Archive: {archive}; file count: {len(members)}")
-          PY
-      - name: Publish GitHub release and installable ZIP
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="$(cat release_tag.txt)"
-          ARCHIVE="$(cat release_archive.txt)"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; preserving published files."
-          else
-            gh release create "$TAG" "$ARCHIVE" \
-              --title "Ultra Tools $TAG — 12 nodes" \
-              --notes-file "RELEASE_NOTES_${TAG}.md" \
-              --latest \
-              --target "${GITHUB_SHA}"
-          fi
